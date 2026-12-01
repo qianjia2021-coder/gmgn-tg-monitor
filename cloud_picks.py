@@ -25,7 +25,9 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "qianjia2021-coder/gmgn-tg-monitor")
 GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
@@ -238,6 +240,48 @@ def token_url(chain, address):
     return "https://gmgn.ai/%s/token/%s" % (CHAIN_SEG.get(chain, chain), address)
 
 
+# 持有者数量：精选榜接口不带这个字段，推送时单独查一次 GMGN 开放 API。
+# 需要 secrets.GMGN_API_KEY（exist 级鉴权，X-APIKEY + timestamp + client_id）。
+GMGN_INFO_URL = "https://openapi.gmgn.ai/v1/token/info"
+GMGN_KEY = os.environ.get("GMGN_API_KEY", "").strip()
+GMGN_HOLDER_CHAINS = ("sol", "bsc", "base", "eth", "arbitrum",
+                      "hyperevm", "robinhood", "arc", "stable")
+HOLDER_TIMEOUT = 8
+_holders = {"cache": {}}
+
+
+def holder_count(chain, address):
+    """取持有者数量；拿不到返回 None（消息里就省略这一行）。"""
+    chain_l = (chain or "").lower()
+    if not address or not GMGN_KEY or chain_l not in GMGN_HOLDER_CHAINS:
+        return None
+    ck = chain_l + ":" + address
+    if ck in _holders["cache"]:
+        return _holders["cache"][ck]
+    query = urllib.parse.urlencode({"chain": chain_l, "address": address,
+                                    "timestamp": int(time.time()),
+                                    "client_id": str(uuid.uuid4())})
+    req = urllib.request.Request(GMGN_INFO_URL + "?" + query, method="GET")
+    req.add_header("X-APIKEY", GMGN_KEY)
+    req.add_header("accept", "application/json")
+    req.add_header("User-Agent", "gmgn-cloud/1.0")
+    try:
+        with urllib.request.urlopen(req, timeout=HOLDER_TIMEOUT) as r:
+            payload = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception as e:
+        log("持有者数量查询失败：%s %s（%s）" % (chain, address, type(e).__name__))
+        return None
+    data = payload.get("data") if isinstance(payload, dict) else None
+    value = data.get("holder_count") if isinstance(data, dict) else None
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        value = None
+    if value is not None:
+        _holders["cache"][ck] = value
+    return value
+
+
 def render(row, rank):
     lines = ["⭐ <b>GMGN 精选 · 第 %d 名</b>" % rank, ""]
     lines.append("<b>%s</b>" % html.escape(row["symbol"] or "未知代币"))
@@ -252,6 +296,9 @@ def render(row, rank):
         detail.append("24h 成交额 %s" % row["vol24"])
     if detail:
         lines.append(" | ".join(detail))
+    holders = holder_count(row["chain"], row["address"])
+    if holders:
+        lines.append("持有者：%s" % format(holders, ",d"))
     lines.append("")
     lines.append("打开：%s" % token_url(row["chain"], row["address"]))
     return "\n".join(lines)
