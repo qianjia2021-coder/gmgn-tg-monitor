@@ -127,5 +127,6 @@ jobs:
           PICKS_TG_STRING_SESSION: ${{ secrets.PICKS_TG_STRING_SESSION }}
           PICKS_CHAT_ID: '-5589667040'
           GITHUB_TOKEN: ${{ secrets.PICKS_GH_PAT }}
+          GMGN_API_KEY: ${{ secrets.GMGN_API_KEY }}
           PICKS_SELFTEST: ${{ inputs.selftest == 'true' && '1' || '0' }}
         run: python3 cloud_picks.py
