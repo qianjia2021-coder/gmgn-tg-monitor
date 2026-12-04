@@ -223,6 +223,23 @@ async def fetch_messages(client, peer, min_id=0):
     return got
 
 
+def heartbeat_age():
+    """本机心跳距今秒数；取不到返回很大值（视为离线）。"""
+    try:
+        req = urllib.request.Request(
+            "{}/repos/{}/commits?path=sol_hall_heartbeat.txt&per_page=1".format(GH_API, REPO),
+            headers=gh_headers())
+        with urllib.request.urlopen(req, timeout=20) as r:
+            d = json.loads(r.read().decode())
+        ts = d[0]["commit"]["committer"]["date"]
+        from datetime import datetime, timezone
+        dt = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return time.time() - dt.timestamp()
+    except Exception as e:
+        log("心跳查询失败: {}".format(e))
+        return 999999
+
+
 async def main():
     state, ssha = read_json_file(STATE_PATH)
     seen, seen_sha = read_json_file(SEEN_PATH)
@@ -256,6 +273,10 @@ async def main():
         msgs = await fetch_messages(client, peer, last_id)
         log("待处理 {} 条".format(len(msgs)))
         for m in msgs:
+            age = heartbeat_age()
+            if age < 240:
+                log("本机心跳已恢复（{}s），本轮中止，避免双端重复推送".format(int(age)))
+                break
             addr = extract_addr(m.message or "")
             if not addr or addr in seen:
                 last_id = max(last_id, m.id)
