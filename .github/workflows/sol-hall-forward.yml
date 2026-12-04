@@ -99,3 +99,25 @@ jobs:
           GMGN_API_KEY: ${{ secrets.GMGN_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 cloud_sol_hall_forward.py
+
+      - name: 自续链（保持约 5 分钟节拍，规避 cron 降频）
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GMGN_GH_TOKEN }}
+        run: |
+          set -u
+          ACTIVE=$(curl -s -H "Authorization: Bearer $GH_TOKEN" -H "User-Agent: chain" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/sol-hall-forward.yml/runs?per_page=20" \
+            | python3 -c "import sys,json;d=json.load(sys.stdin);print(sum(1 for r in d['workflow_runs'] if r['status'] in ('queued','in_progress') and r['id'] != ${{ github.run_id }}))")
+          echo "其他排队/运行中任务: $ACTIVE"
+          if [ "$ACTIVE" -gt 0 ]; then
+            echo "已有后续任务，本轮不派发，避免链式翻倍"
+            exit 0
+          fi
+          echo "等待 180s 后派发下一轮"
+          sleep 180
+          curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "User-Agent: chain" \
+            -H "Accept: application/vnd.github+json" \
+            -d '{"ref":"main"}' \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/sol-hall-forward.yml/dispatches" \
+            -w "dispatch http:%{http_code}\n"
