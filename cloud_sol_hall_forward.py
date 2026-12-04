@@ -14,6 +14,7 @@ Env:
 """
 import asyncio
 import base64
+import html
 import json
 import os
 import re
@@ -55,26 +56,49 @@ def gh_headers():
 def read_json_file(path):
     req = urllib.request.Request("{}/repos/{}/contents/{}".format(GH_API, REPO, path),
                                  headers=gh_headers())
-    try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            j = json.loads(r.read().decode())
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return {}, None
-        raise
-    return json.loads(base64.b64decode(j["content"]).decode("utf-8")), j["sha"]
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                j = json.loads(r.read().decode())
+            return json.loads(base64.b64decode(j["content"]).decode("utf-8")), j["sha"]
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return {}, None
+            if attempt == 1 and e.code in (429, 500, 502, 503, 504):
+                time.sleep(2)
+                continue
+            raise
+        except Exception:
+            if attempt == 1:
+                time.sleep(2)
+                continue
+            raise
+    return {}, None
 
 
 def write_json_file(path, data, sha, msg):
-    payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
-    body = {"message": msg, "content": base64.b64encode(payload).decode(), "branch": "main"}
-    if sha:
-        body["sha"] = sha
-    req = urllib.request.Request("{}/repos/{}/contents/{}".format(GH_API, REPO, path),
-                                 data=json.dumps(body).encode(), method="PUT",
-                                 headers=dict(gh_headers(), **{"Content-Type": "application/json"}))
-    with urllib.request.urlopen(req, timeout=30) as r:
-        r.read()
+    """写入 JSON 文件；SHA 过期时重读远端并合并后再写，避免覆盖他人记录。"""
+    for attempt in (1, 2):
+        payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        body = {"message": msg, "content": base64.b64encode(payload).decode(), "branch": "main"}
+        if sha:
+            body["sha"] = sha
+        req = urllib.request.Request("{}/repos/{}/contents/{}".format(GH_API, REPO, path),
+                                     data=json.dumps(body).encode(), method="PUT",
+                                     headers=dict(gh_headers(), **{"Content-Type": "application/json"}))
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                r.read()
+            return
+        except urllib.error.HTTPError as e:
+            if e.code == 422 and attempt == 1:
+                remote, sha = read_json_file(path)
+                if isinstance(data, dict) and isinstance(remote, dict):
+                    merged = dict(remote)
+                    merged.update(data)
+                    data = merged
+                continue
+            raise
 
 
 def extract_addr(text):
@@ -92,7 +116,7 @@ def parse_name(text):
         return m.group(1).strip()
     for line in (text or "").splitlines():
         s = line.strip()
-        if s and extract_addr(s) is None:
+        if s and "http" not in s.lower() and extract_addr(s) is None:
             return s[:32]
     return "UNKNOWN"
 
@@ -167,7 +191,7 @@ def build_msg(name, addr, info, msg_date, src_mcap):
     mcap = info.get("mcap") or src_mcap or 0
     holders = info.get("holders") or 0
     lines = [
-        name,
+        html.escape(str(name)),
         "链：SOL",
         "合约：<code>{}</code>".format(addr),
         "上线 {} | 市值 {} | 24h 成交额 {}".format(fmt_age(age), fmt_usd(mcap),
@@ -191,6 +215,8 @@ async def fetch_messages(client, peer, min_id=0):
         if oldest <= min_id:
             break
         offset = oldest
+        if len(batch) < FETCH_PAGE:
+            break
         await asyncio.sleep(0.3)
     got = [m for m in got if m.id > min_id]
     got.sort(key=lambda x: x.id)
@@ -251,8 +277,20 @@ async def main():
     await client.disconnect()
 
     try:
-        write_json_file(STATE_PATH, {"last_id": last_id}, ssha, "cloud sol hall state [skip ci]")
+        # 写回前再合并一次远端状态，避免覆盖本机在本轮内新增的合约
+        remote_seen, seen_sha = read_json_file(SEEN_PATH)
+        if isinstance(remote_seen, dict):
+            for addr, ts in remote_seen.items():
+                seen.setdefault(addr, ts)
+        remote_state, ssha = read_json_file(STATE_PATH)
+        if isinstance(remote_state, dict):
+            try:
+                last_id = max(last_id, int(remote_state.get("last_id") or 0))
+            except Exception:
+                pass
+        # 先写 seen 后写 state：即使 state 写入失败，也不会让已推送合约丢失去重记录
         write_json_file(SEEN_PATH, seen, seen_sha, "cloud sol hall seen [skip ci]")
+        write_json_file(STATE_PATH, {"last_id": last_id}, ssha, "cloud sol hall state [skip ci]")
         log("state written last_id={} seen={}".format(last_id, len(seen)))
     except Exception as e:
         log("写回失败: {}".format(e))
