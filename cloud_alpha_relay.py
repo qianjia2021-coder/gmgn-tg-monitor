@@ -30,7 +30,7 @@ from telethon.tl.types import InputPeerChat
 REPO = "qianjia2021-coder/gmgn-tg-monitor"
 SEEN_PATH = "cloud_alpha_seen.json"
 BOUGHT_PATH = "cloud_alpha_bought.json"
-HEARTBEAT_PATH = "alpha_heartbeat.txt"
+HEARTBEAT_PATH = "heartbeat.txt"
 GH_API = "https://api.github.com"
 
 SOURCE_GROUP = "onchainalphatrench"
