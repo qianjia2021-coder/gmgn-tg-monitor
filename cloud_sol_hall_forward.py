@@ -185,6 +185,42 @@ def gmgn_info(addr):
     return {}
 
 
+def gmgn_kol(addr):
+    """(KOL 人数, KOL 买卖笔数)；取数失败返回 (None, None)，文案显示“—”"""
+    args = ["gmgn-cli", "token", "traders", "--chain", "sol", "--address", addr,
+            "--tag", "renowned", "--limit", "100", "--raw"]
+    for attempt in (1, 2, 3):
+        try:
+            p = subprocess.run(args, capture_output=True, text=True, timeout=45)
+            if p.returncode != 0:
+                if attempt < 3:
+                    time.sleep(4)
+                    continue
+                log("GMGN KOL 失败 {}: {}".format(addr, (p.stderr or "")[-160:]))
+                return None, None
+            d = json.loads(p.stdout)
+            if isinstance(d, dict) and "data" in d:
+                d = d["data"] or {}
+            lst = d.get("list") if isinstance(d, dict) else None
+            if lst is None and isinstance(d, list):
+                lst = d
+            lst = lst or []
+            tx = 0
+            for x in lst:
+                try:
+                    tx += int(x.get("buy_tx_count_cur") or 0) + int(x.get("sell_tx_count_cur") or 0)
+                except Exception:
+                    pass
+            return len(lst), tx
+        except Exception as e:
+            if attempt < 3:
+                time.sleep(4)
+                continue
+            log("GMGN KOL 异常 {}: {}".format(addr, e))
+            return None, None
+    return None, None
+
+
 def build_msg(name, addr, info, msg_date, src_mcap):
     now = time.time()
     age = now - info["creation_ts"] if info.get("creation_ts") else now - (msg_date or now)
@@ -197,6 +233,8 @@ def build_msg(name, addr, info, msg_date, src_mcap):
         "上线 {} | 市值 {} | 24h 成交额 {}".format(fmt_age(age), fmt_usd(mcap),
                                               fmt_usd(info.get("vol24") or 0)),
         "持有者：{}".format("{:,}".format(holders) if holders else "—"),
+        "KOL：{}".format("—" if info.get("kol_people") is None
+                        else "{} 人 · {} 笔".format(int(info["kol_people"]), int(info.get("kol_tx") or 0))),
     ]
     return "\n".join(lines)
 
@@ -283,6 +321,14 @@ async def main():
                 continue
             name = parse_name(m.message or "")
             info = gmgn_info(addr)
+            try:
+                people, ktx = gmgn_kol(addr)
+                info["kol_people"] = people
+                info["kol_tx"] = ktx
+            except Exception as e:
+                log("KOL 取数异常 {}: {}".format(addr, e))
+                info["kol_people"] = None
+                info["kol_tx"] = None
             text = build_msg(name, addr, info, m.date.timestamp() if m.date else None,
                              parse_src_mcap(m.message or ""))
             try:
