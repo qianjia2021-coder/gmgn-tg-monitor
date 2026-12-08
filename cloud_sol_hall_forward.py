@@ -172,10 +172,15 @@ def gmgn_info(addr):
                 mcap = px * sup
             except Exception:
                 mcap = 0
+            fd = (d.get("fee_distribution") or {}).get("platform_data") or {}
+            recips = fd.get("list") or []
+            fee_claimed = (sum(1 for x in recips if x.get("has_claimed_fee")), len(recips)) if recips else None
             return {"creation_ts": int(d.get("creation_timestamp") or 0),
                     "holders": int(d.get("holder_count") or 0),
                     "vol24": float(price.get("volume_24h") or 0),
-                    "mcap": mcap}
+                    "mcap": mcap,
+                    "fee_claimed": fee_claimed,
+                    "fee_total": float(d.get("total_fee") or 0)}
         except Exception as e:
             if attempt == 1:
                 time.sleep(3)
@@ -221,6 +226,15 @@ def gmgn_kol(addr):
     return None, None
 
 
+def _fee_txt(info):
+    fc = info.get("fee_claimed")
+    if fc is None:
+        return "—"
+    if fc[0] == 0:
+        return "未领取"
+    return "已领取 {}/{}".format(fc[0], fc[1])
+
+
 def build_msg(name, addr, info, msg_date, src_mcap):
     now = time.time()
     age = now - info["creation_ts"] if info.get("creation_ts") else now - (msg_date or now)
@@ -235,6 +249,7 @@ def build_msg(name, addr, info, msg_date, src_mcap):
         "持有者：{}".format("{:,}".format(holders) if holders else "—"),
         "KOL：{}".format("—" if info.get("kol_people") is None
                         else "{} 人 · {} 笔".format(int(info["kol_people"]), int(info.get("kol_tx") or 0))),
+        "奖励领取：{}".format(_fee_txt(info)),
     ]
     return "\n".join(lines)
 
