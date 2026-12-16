@@ -1,0 +1,90 @@
+name: whale-ego-recorder
+
+# 本机离线时由云端只记录 whaleBuyBotFree 新合约；本机心跳新鲜时整轮跳过。
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: whale-ego-recorder
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 检查本机心跳
+        id: hb
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -u
+          fetch_hb() {
+            curl -s -o /tmp/whale_hb.json -w "%{http_code}" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "User-Agent: whale-cloud-recorder" \
+              "https://api.github.com/repos/${{ github.repository }}/commits?path=whale_buy_local_heartbeat.txt&per_page=1"
+          }
+
+          TAKEOVER=false
+          for TRY in 1 2 3; do
+            CODE=$(fetch_hb)
+            if [ "$CODE" != "200" ]; then
+              echo "心跳查询失败 HTTP=$CODE（第 $TRY 次）"
+              [ "$TRY" -lt 3 ] && sleep 10
+              continue
+            fi
+
+            HB=$(python3 -c "import json; d=json.load(open('/tmp/whale_hb.json')); print(d[0]['commit']['committer']['date'] if d else '')" 2>/dev/null || echo "")
+
+            if [ -z "$HB" ]; then
+              echo "无本机心跳记录 → 云端接管"
+              TAKEOVER=true
+              break
+            fi
+
+            AGE=$(( $(date +%s) - $(date -d "$HB" +%s) ))
+            echo "第 $TRY 次心跳距今 ${AGE}s"
+            if [ "$AGE" -lt 240 ]; then
+              echo "本机在线，云端跳过"
+              TAKEOVER=false
+              break
+            fi
+
+            if [ "$TRY" -lt 3 ]; then
+              echo "心跳陈旧，30s 后复核"
+              sleep 30
+            else
+              echo "三次确认本机离线 → 云端接管"
+              TAKEOVER=true
+            fi
+          done
+
+          echo "takeover=$TAKEOVER" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v5
+        if: steps.hb.outputs.takeover == 'true'
+        with:
+          python-version: '3.11'
+
+      - name: 安装 Telethon
+        if: steps.hb.outputs.takeover == 'true'
+        run: pip install telethon
+
+      - name: 云端只记录合约
+        if: steps.hb.outputs.takeover == 'true'
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          WHALE_TG_STRING_SESSION: ${{ secrets.WHALE_TG_STRING_SESSION }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python cloud_whale_recorder.py
