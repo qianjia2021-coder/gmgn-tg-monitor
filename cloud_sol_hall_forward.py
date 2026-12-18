@@ -39,7 +39,13 @@ TARGET_NAME = "SOL推送"
 BASELINE_LIMIT = 5000
 FETCH_PAGE = 200
 
-# 不补推：合约消息距现在超过该分钟数就只记录去重，不推送（与本地脚本保持一致）
+# 云端推送总开关。
+# False（当前口径）：本机关机期间云端只把合约写入 seen、推进 last_id，不往群里推送；
+#                    本机开机合并云端状态后，关机期间的合约全部已去重，不补推。
+# True（旧口径）：本机心跳过期后云端接管，按 NO_BACKFILL_AGE_MIN 规则实际推送。
+CLOUD_PUSH_ENABLED = False
+
+# 仅在 CLOUD_PUSH_ENABLED=True 时生效：合约消息距现在超过该分钟数就只记录去重，不推送。
 NO_BACKFILL_AGE_MIN = 15
 
 SOL_NATIVE = "So11111111111111111111111111111111111111112"
@@ -328,42 +334,55 @@ async def main():
     else:
         msgs = await fetch_messages(client, peer, last_id)
         log("待处理 {} 条".format(len(msgs)))
-        for m in msgs:
-            age = heartbeat_age()
-            if age < 240:
-                log("本机心跳已恢复（{}s），本轮中止，避免双端重复推送".format(int(age)))
-                break
-            addr = extract_addr(m.message or "")
-            if not addr or addr in seen:
+        if not CLOUD_PUSH_ENABLED:
+            # 本机关机期间：云端只提取合约写入 seen 并推进游标，不推送、不调 GMGN、不开浏览器。
+            # 本机开机合并后这些地址天然去重，不会补推。
+            n_new = 0
+            for m in msgs:
+                a = extract_addr(m.message or "")
+                if a and a not in seen:
+                    seen[a] = time.strftime("%Y-%m-%d %H:%M:%S")
+                    n_new += 1
                 last_id = max(last_id, m.id)
-                continue
-            age_min = (time.time() - m.date.timestamp()) / 60 if m.date else 0
-            if age_min > NO_BACKFILL_AGE_MIN:
+            log("云端仅记录：消息 {} 条，新增合约 {}，last_id={}（不推送）".format(
+                len(msgs), n_new, last_id))
+        else:
+            for m in msgs:
+                age = heartbeat_age()
+                if age < 240:
+                    log("本机心跳已恢复（{}s），本轮中止，避免双端重复推送".format(int(age)))
+                    break
+                addr = extract_addr(m.message or "")
+                if not addr or addr in seen:
+                    last_id = max(last_id, m.id)
+                    continue
+                age_min = (time.time() - m.date.timestamp()) / 60 if m.date else 0
+                if age_min > NO_BACKFILL_AGE_MIN:
+                    seen[addr] = time.strftime("%Y-%m-%d %H:%M:%S")
+                    last_id = max(last_id, m.id)
+                    log("跳过补推 #{} {} | 已 {} 分钟 | 仅记录去重".format(m.id, addr, int(age_min)))
+                    continue
+                name = parse_name(m.message or "")
+                info = gmgn_info(addr)
+                try:
+                    people, ktx = gmgn_kol(addr)
+                    info["kol_people"] = people
+                    info["kol_tx"] = ktx
+                except Exception as e:
+                    log("KOL 取数异常 {}: {}".format(addr, e))
+                    info["kol_people"] = None
+                    info["kol_tx"] = None
+                text = build_msg(name, addr, info, m.date.timestamp() if m.date else None,
+                                 parse_src_mcap(m.message or ""))
+                try:
+                    await target.send_message(text, parse_mode="html", link_preview=False)
+                except Exception as e:
+                    log("推送失败 #{} {}: {}，中止本轮（下一轮重试）".format(m.id, addr, e))
+                    break
                 seen[addr] = time.strftime("%Y-%m-%d %H:%M:%S")
                 last_id = max(last_id, m.id)
-                log("跳过补推 #{} {} | 已 {} 分钟 | 仅记录去重".format(m.id, addr, int(age_min)))
-                continue
-            name = parse_name(m.message or "")
-            info = gmgn_info(addr)
-            try:
-                people, ktx = gmgn_kol(addr)
-                info["kol_people"] = people
-                info["kol_tx"] = ktx
-            except Exception as e:
-                log("KOL 取数异常 {}: {}".format(addr, e))
-                info["kol_people"] = None
-                info["kol_tx"] = None
-            text = build_msg(name, addr, info, m.date.timestamp() if m.date else None,
-                             parse_src_mcap(m.message or ""))
-            try:
-                await target.send_message(text, parse_mode="html", link_preview=False)
-            except Exception as e:
-                log("推送失败 #{} {}: {}，中止本轮（下一轮重试）".format(m.id, addr, e))
-                break
-            seen[addr] = time.strftime("%Y-%m-%d %H:%M:%S")
-            last_id = max(last_id, m.id)
-            log("已推送 #{} {} | {}".format(m.id, name, addr))
-            await asyncio.sleep(1)
+                log("已推送 #{} {} | {}".format(m.id, name, addr))
+                await asyncio.sleep(1)
 
     await client.disconnect()
 
