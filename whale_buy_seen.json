@@ -1871,6 +1871,12 @@
   "source": "baseline_2000",
   "ts": "2026-12-16 08:47:23"
  },
+ "717y4rdAXVebMNQwJfmFZ96mK4WXYfewGeiYwvVkpump": {
+  "first_msg_id": 58953,
+  "msg_date": "2026-12-18T18:05:26+00:00",
+  "source": "cloud_takeover",
+  "ts": "2026-12-18 19:36:22"
+ },
  "73R7L2jLfnweJTXxTiccHMZV6mECaVELPUy3PkHopump": {
   "baseline": true,
   "first_msg_id": 57817,
@@ -3063,6 +3069,12 @@
   "msg_date": "2026-12-10T04:05:13+00:00",
   "source": "baseline_2000",
   "ts": "2026-12-16 08:47:16"
+ },
+ "A2yKG4Qyx8hKGhwQv7smuFEvGGP4YXeotSAwsDQnpump": {
+  "first_msg_id": 58952,
+  "msg_date": "2026-12-18T18:03:08+00:00",
+  "source": "cloud_takeover",
+  "ts": "2026-12-18 19:36:22"
  },
  "A3H3i6NApqJhuW17dXV6jdfKcJPmrRdz9dyAufWBXqnD": {
   "baseline": true,
@@ -4328,6 +4340,12 @@
   "msg_date": "2026-12-07T20:00:13+00:00",
   "source": "baseline_2000",
   "ts": "2026-12-16 08:47:16"
+ },
+ "DHdcWx1bfp65c9sER73aeJNwwQrdYCQ53iPhWPAxETCH": {
+  "first_msg_id": 58951,
+  "msg_date": "2026-12-18T16:00:58+00:00",
+  "source": "cloud_takeover",
+  "ts": "2026-12-18 19:36:22"
  },
  "DJVZ9hKSLsDAPjdq73nX5bYPnjvfntUN87RRxdN2pump": {
   "baseline": true,
@@ -5851,6 +5869,12 @@
   "msg_date": "2026-11-13T19:36:10+00:00",
   "source": "baseline_2000",
   "ts": "2026-12-16 08:47:27"
+ },
+ "HaYVwAmXZbzBNSGTttk5M7kfx8wfA2mXPX1egXXrpump": {
+  "first_msg_id": 58954,
+  "msg_date": "2026-12-18T19:05:21+00:00",
+  "source": "cloud_takeover",
+  "ts": "2026-12-18 19:36:22"
  },
  "HcJGYDM5bS19fDSMUHNcH6wKP68kmHksNmXsTW2Wpump": {
   "baseline": true,
