@@ -39,6 +39,9 @@ TARGET_NAME = "SOL推送"
 BASELINE_LIMIT = 5000
 FETCH_PAGE = 200
 
+# 不补推：合约消息距现在超过该分钟数就只记录去重，不推送（与本地脚本保持一致）
+NO_BACKFILL_AGE_MIN = 15
+
 SOL_NATIVE = "So11111111111111111111111111111111111111112"
 ADDR_RE = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b")
 
@@ -333,6 +336,12 @@ async def main():
             addr = extract_addr(m.message or "")
             if not addr or addr in seen:
                 last_id = max(last_id, m.id)
+                continue
+            age_min = (time.time() - m.date.timestamp()) / 60 if m.date else 0
+            if age_min > NO_BACKFILL_AGE_MIN:
+                seen[addr] = time.strftime("%Y-%m-%d %H:%M:%S")
+                last_id = max(last_id, m.id)
+                log("跳过补推 #{} {} | 已 {} 分钟 | 仅记录去重".format(m.id, addr, int(age_min)))
                 continue
             name = parse_name(m.message or "")
             info = gmgn_info(addr)
