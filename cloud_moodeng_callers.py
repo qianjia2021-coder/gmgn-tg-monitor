@@ -35,8 +35,7 @@ SOURCE = "MooDengPresidentCallers"
 BASELINE_LIMIT = 2000
 FETCH_PAGE = 200
 
-# 云端推送总开关。False（当前口径）：只记录去重，不往群里发消息。
-CLOUD_PUSH_ENABLED = False
+# 说明：云端只记录去重（写 seen/last_id），不往群里发消息，也不调 GMGN、不开浏览器。
 
 SOL_NATIVE = "So11111111111111111111111111111111111111112"
 B58_CHARS = "1-9A-HJ-NP-Za-km-z"
@@ -158,8 +157,8 @@ async def main():
     peer = await client.get_entity(SOURCE)
 
     if last_id == 0:
-        msgs = await fetch_messages(client, peer, 0)
-        msgs = msgs[-BASELINE_LIMIT:]
+        # want=BASELINE_LIMIT：只取最近 2000 条，避免 last_id 为 0 时把整条频道历史翻完
+        msgs = await fetch_messages(client, peer, 0, want=BASELINE_LIMIT)
         n = 0
         for m in msgs:
             for a in extract_addrs(m.message or ""):
