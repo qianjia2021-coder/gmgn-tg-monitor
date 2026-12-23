@@ -93,7 +93,7 @@ jobs:
       - name: 自续链（保持约 5 分钟节拍，规避 cron 降频）
         if: always()
         env:
-          GH_TOKEN: ${{ secrets.MGMN_GH_TOKEN }}
+          GH_TOKEN: ${{ secrets.GMGN_GH_TOKEN }}
         run: |
           set -u
           ACTIVE=$(curl -s -H "Authorization: Bearer $GH_TOKEN" -H "User-Agent: chain" \
