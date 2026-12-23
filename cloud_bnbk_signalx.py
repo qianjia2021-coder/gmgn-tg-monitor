@@ -237,12 +237,44 @@ async def run_collect(client, peer, seen, last_id):
     return last_id, n_new, scanned
 
 
+def sync_back(seen, new_last):
+    """写回前重新读取远端，合并期间其它端写入的记录（去重不可丢）。
+
+    与远端一致的文件不重复写，避免无变化的空提交。
+    """
+    remote_seen, seen_sha = read_json_file(SEEN_PATH)
+    remote_norm = {}
+    if isinstance(remote_seen, dict):
+        for addr, ts in remote_seen.items():
+            remote_norm[str(addr).lower()] = ts
+            seen.setdefault(str(addr).lower(), ts)
+    remote_state, state_sha = read_json_file(STATE_PATH)
+    try:
+        remote_last = int((remote_state or {}).get("last_id") or 0)
+    except Exception:
+        remote_last = 0
+    final_last = max(new_last, remote_last)
+    written = []
+    if seen != remote_norm:
+        write_json_file(SEEN_PATH, seen, seen_sha, "cloud bnbk signalx seen [skip ci]")
+        written.append("seen")
+    if final_last != remote_last:
+        write_json_file(STATE_PATH, {"last_id": final_last}, state_sha,
+                        "cloud bnbk signalx state [skip ci]")
+        written.append("state")
+    log("state written last_id={} seen={} changed={}".format(
+        final_last, len(seen), ",".join(written) or "none"))
+
+
 async def main():
     state, _ssha = read_json_file(STATE_PATH)
     last_id = int((state or {}).get("last_id") or 0)
     seen, _seen_sha = read_json_file(SEEN_PATH)
     if not isinstance(seen, dict):
         seen = {}
+    else:
+        # 地址键统一小写，避免大小写混杂导致每轮都被判为“有变化”而重复写回
+        seen = {str(k).lower(): v for k, v in seen.items()}
     log("start last_id={} seen={}".format(last_id, len(seen)))
 
     client = TelegramClient(StringSession(os.environ["BNBK_SIGNALX_TG_STRING_SESSION"]),
@@ -259,18 +291,8 @@ async def main():
     finally:
         await client.disconnect()
 
-    # 写回前重新读取远端，合并期间其它端写入的记录（去重不可丢）
     try:
-        remote_seen, seen_sha = read_json_file(SEEN_PATH)
-        if isinstance(remote_seen, dict):
-            for addr, ts in remote_seen.items():
-                seen.setdefault(str(addr).lower(), ts)
-        remote_state, state_sha = read_json_file(STATE_PATH)
-        final_last = max(new_last, int((remote_state or {}).get("last_id") or 0))
-        write_json_file(SEEN_PATH, seen, seen_sha, "cloud bnbk signalx seen [skip ci]")
-        write_json_file(STATE_PATH, {"last_id": final_last}, state_sha,
-                        "cloud bnbk signalx state [skip ci]")
-        log("state written last_id={} seen={}".format(final_last, len(seen)))
+        sync_back(seen, new_last)
     except Exception as e:
         log("写回失败: {}".format(e))
 
